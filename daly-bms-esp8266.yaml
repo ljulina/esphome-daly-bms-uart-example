@@ -1,0 +1,212 @@
+substitutions:
+  device_name: daly-bms
+  friendly_name: Daly BMS
+
+  # ESP-12E/F: esp12e
+  # ESP-01 with 1 MB flash: esp01_1m
+  board: esp12e
+
+  # Default ESP8266 UART0 pins. If a USB-UART converter is present on the
+  # carrier board, its TX/RX lines must not drive these pins at the same time.
+  uart_tx_pin: GPIO1
+  uart_rx_pin: GPIO3
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: "Daly Smart BMS over UART"
+  project:
+    name: "ljulina.daly-bms-uart"
+    version: "1.0.0"
+
+esp8266:
+  board: ${board}
+
+# Disable serial logging because GPIO1/GPIO3 are used by the BMS.
+# Logs remain available over the ESPHome API.
+logger:
+  baud_rate: 0
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+uart:
+  id: bms_uart
+  tx_pin: ${uart_tx_pin}
+  rx_pin: ${uart_rx_pin}
+  baud_rate: 9600
+  rx_buffer_size: 512
+
+  # The built-in Daly component requests packet 0x94 but currently exposes
+  # only the cell count from it. Tap the valid response and publish bytes 9/10
+  # as the battery cycle counter.
+  debug:
+    direction: RX
+    dummy_receiver: false
+    after:
+      bytes: 13
+    sequence:
+      - lambda: |-
+          if (bytes.size() != 13 ||
+              bytes[0] != 0xA5 ||
+              bytes[1] != 0x01 ||
+              bytes[2] != 0x94 ||
+              bytes[3] != 0x08) {
+            return;
+          }
+
+          uint8_t checksum = 0;
+          for (size_t i = 0; i < 12; i++) {
+            checksum += bytes[i];
+          }
+          if (checksum != bytes[12]) {
+            return;
+          }
+
+          const uint16_t cycles =
+              (uint16_t(bytes[9]) << 8) | bytes[10];
+          id(daly_battery_cycles).publish_state(cycles);
+
+daly_bms:
+  uart_id: bms_uart
+  update_interval: 10s
+
+sensor:
+  - platform: daly_bms
+    voltage:
+      name: "Battery Voltage"
+    current:
+      name: "Battery Current"
+    battery_level:
+      name: "Battery Level"
+    max_cell_voltage:
+      name: "Max Cell Voltage"
+    max_cell_voltage_number:
+      name: "Max Cell Voltage Number"
+    min_cell_voltage:
+      name: "Min Cell Voltage"
+    min_cell_voltage_number:
+      name: "Min Cell Voltage Number"
+    max_temperature:
+      name: "Max Temperature"
+    max_temperature_probe_number:
+      name: "Max Temperature Probe Number"
+    min_temperature:
+      name: "Min Temperature"
+    min_temperature_probe_number:
+      name: "Min Temperature Probe Number"
+    remaining_capacity:
+      name: "Remaining Capacity"
+    cells_number:
+      name: "Cells Number"
+    temperature_1:
+      name: "Temperature 1"
+    temperature_2:
+      name: "Temperature 2"
+    cell_1_voltage:
+      name: "Cell 01 Voltage"
+    cell_2_voltage:
+      name: "Cell 02 Voltage"
+    cell_3_voltage:
+      name: "Cell 03 Voltage"
+    cell_4_voltage:
+      name: "Cell 04 Voltage"
+    cell_5_voltage:
+      name: "Cell 05 Voltage"
+    cell_6_voltage:
+      name: "Cell 06 Voltage"
+    cell_7_voltage:
+      name: "Cell 07 Voltage"
+    cell_8_voltage:
+      name: "Cell 08 Voltage"
+    cell_9_voltage:
+      name: "Cell 09 Voltage"
+    cell_10_voltage:
+      name: "Cell 10 Voltage"
+    cell_11_voltage:
+      name: "Cell 11 Voltage"
+    cell_12_voltage:
+      name: "Cell 12 Voltage"
+    cell_13_voltage:
+      name: "Cell 13 Voltage"
+    cell_14_voltage:
+      name: "Cell 14 Voltage"
+    cell_15_voltage:
+      name: "Cell 15 Voltage"
+    cell_16_voltage:
+      name: "Cell 16 Voltage"
+
+  - platform: template
+    id: daly_battery_cycles
+    name: "Battery Cycles"
+    unit_of_measurement: "cycles"
+    accuracy_decimals: 0
+    icon: "mdi:counter"
+    state_class: total_increasing
+    update_interval: never
+
+text_sensor:
+  - platform: daly_bms
+    status:
+      name: "Status"
+
+binary_sensor:
+  - platform: daly_bms
+    charging_mos_enabled:
+      id: daly_charging_mos_state
+      internal: true
+    discharging_mos_enabled:
+      id: daly_discharging_mos_state
+      internal: true
+
+switch:
+  - platform: template
+    name: "Charging MOS"
+
+    # Critical: the default ALWAYS_OFF mode executes turn_off_action during
+    # startup. DISABLED reports the BMS state without sending a boot command.
+    restore_mode: DISABLED
+    lambda: |-
+      if (!id(daly_charging_mos_state).has_state()) {
+        return {};
+      }
+      return id(daly_charging_mos_state).state;
+    turn_on_action:
+      - uart.write:
+          id: bms_uart
+          data: [0xA5, 0x40, 0xDA, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC8]
+    turn_off_action:
+      - uart.write:
+          id: bms_uart
+          data: [0xA5, 0x40, 0xDA, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC7]
+
+  - platform: template
+    name: "Discharging MOS"
+    restore_mode: DISABLED
+    lambda: |-
+      if (!id(daly_discharging_mos_state).has_state()) {
+        return {};
+      }
+      return id(daly_discharging_mos_state).state;
+    turn_on_action:
+      - uart.write:
+          id: bms_uart
+          data: [0xA5, 0x40, 0xD9, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC7]
+    turn_off_action:
+      - uart.write:
+          id: bms_uart
+          data: [0xA5, 0x40, 0xD9, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC6]
