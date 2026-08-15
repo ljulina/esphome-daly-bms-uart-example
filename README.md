@@ -35,6 +35,12 @@ its cycle-count field. The UART debug callback passively observes each 13-byte
 response, verifies its header and checksum, and publishes bytes 9 and 10 as a
 16-bit cycle counter. It does not send any extra request to the BMS.
 
+Because Daly uses only an 8-bit additive checksum, a rare corrupted response
+can still pass checksum validation. To prevent isolated spikes in Home
+Assistant history, the value is published only after two identical readings
+have arrived consecutively. With the default interval this adds at most about
+10 seconds before a real cycle-count change is displayed.
+
 ## Wiring
 
 Connect the UART lines crossed:

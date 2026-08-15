@@ -17,7 +17,7 @@ esphome:
   comment: "Daly Smart BMS over UART"
   project:
     name: "ljulina.daly-bms-uart"
-    version: "1.0.0"
+    version: "1.0.1"
 
 esp8266:
   board: ${board}
@@ -79,6 +79,26 @@ uart:
 
           const uint16_t cycles =
               (uint16_t(bytes[9]) << 8) | bytes[10];
+
+          // An isolated corrupted response can occasionally pass an 8-bit
+          // additive checksum. Require two identical readings in a row before
+          // publishing the value to Home Assistant.
+          static uint16_t pending_cycles = 0;
+          static uint8_t confirmations = 0;
+
+          if (cycles != pending_cycles) {
+            pending_cycles = cycles;
+            confirmations = 1;
+            return;
+          }
+
+          if (confirmations < 2) {
+            confirmations++;
+          }
+          if (confirmations < 2) {
+            return;
+          }
+
           id(daly_battery_cycles).publish_state(cycles);
 
 daly_bms:
